@@ -38,7 +38,7 @@ for (const [query, expectedStatus] of [[{country: "es-cn"}, 200], [{country: ["B
   });
 }
 
-for (const mode of ['bus', 'car', 'train', 'metro', 'rail', 'road', 'hovercraft']) {
+for (const mode of ['bus', 'car', 'train', 'metro', 'river', 'rail', 'road', 'hovercraft']) {
   test(`routes HTTP mode validation: ${mode}`, async () => {
     let handler, selected, status = 200;
     vm.runInNewContext(registration, {console, lookupRouter: {get(path, fn) {handler = fn;}},
