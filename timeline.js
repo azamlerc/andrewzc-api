@@ -2,7 +2,7 @@
 const KEY = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,159}$/;
 const MAX_LIMIT = 100;
 export const TIMELINE_FIELDS = {
-  _id: 0, key: 1, kind: 1, name: 1, activity: 1, role: 1, tripType: 1, purpose: 1, modes: 1,
+  _id: 0, key: 1, kind: 1, category: 1, name: 1, activity: 1, role: 1, tripType: 1, purpose: 1, modes: 1,
   observedFirst: 1, observedLast: 1, firstLocalDate: 1, lastLocalDate: 1,
   coreObservedFirst: 1, coreObservedLast: 1, countries: 1, coreCountries: 1,
   childKeys: 1, parentKey: 1, reviewStatus: 1, reviewScope: 1, needsReview: 1, boundaryStatus: 1,
@@ -47,7 +47,7 @@ export function timelineDTO(row) {
   // Explicit output allowlist: never return source IDs, Photos identifiers,
   // Mongo IDs, private database configuration or raw evidence diagnostics.
   return Object.fromEntries([
-    ...['key','kind','name','activity','role','tripType','purpose','modes','observedFirst','observedLast',
+    ...['key','kind','category','name','activity','role','tripType','purpose','modes','observedFirst','observedLast',
       'firstLocalDate','lastLocalDate','coreObservedFirst','coreObservedLast','countries','coreCountries',
       'parentKey','reviewStatus','reviewScope','needsReview','boundaryStatus']
       .filter(key => row[key] !== undefined).map(key => [key, row[key]]),

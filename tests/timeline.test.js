@@ -83,6 +83,7 @@ test('cursors are scoped, reject missing keys and preserve page bounds',()=>{
   const bad=Buffer.from(JSON.stringify({scope:'top',date:'2026-10-01T00:00:00.000Z'})).toString('base64url');
   assert.throws(()=>parseTimelineQuery({cursor:bad}),TimelineInputError);
   assert.equal(timelineDTO(rows[0]).firstPhotoId,undefined);
+  assert.equal(timelineDTO({...rows[0],category:'business'}).category,'business');
 });
 test('default router uses real missing-session protection for local and remote origins',async t=>{
   let reads=0;const app=express();app.use(cors(browserCorsOptions));app.use('/timeline',createTimelineRouter({connect:async()=>{reads++;throw new Error('Must not connect');}}));
