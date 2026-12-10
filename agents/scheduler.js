@@ -6,6 +6,7 @@ import cron from "node-cron";
 import { connectToMongo } from "../database.js";
 import { runBatch, buildDailyDigest } from "./hygiene.js";
 import { run as runProjects } from "./projects.js";
+import { runProjectPins } from "./projectPins.js";
 import { refreshNow as refreshPageCache } from "./pageCache.js";
 import { postHygieneDigest, postAdmin } from "../connectors/slack.js";
 import { deriveCountryPatch } from "../utils.js";
@@ -47,7 +48,16 @@ export async function initScheduler() {
       }
     } catch (err) {
       console.error("[scheduler] projects monitor error:", err.message);
-      await postAdmin(`⚠️ Projects monitor error: ${err.message}`);
+      await postAdmin(`⚠️ Projects monitor error: ${err.message}`).catch(() => {});
+    }
+    try {
+      const pins = await runProjectPins({ dryRun: false, pendingOnly: true });
+      console.log("[scheduler] project pins:", pins.modified, "placed,", pins.missing - pins.modified, "pending");
+      for (const network of pins.networks.filter(network => network.error)) {
+        console.warn(`[scheduler] project pins ${network.city}: ${network.error}`);
+      }
+    } catch (err) {
+      console.error("[scheduler] project pins error:", err.message);
     }
   });
 

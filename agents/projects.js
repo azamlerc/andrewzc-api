@@ -8,17 +8,9 @@ import { fetchOpenings, updateLastInsertedDate } from "../connectors/urbanrail.j
 import { findWikipediaArticle } from "../connectors/wikipedia.js";
 import { writeRunRecord } from "./runRecords.js";
 import { postProjectOpening, postAdmin } from "../connectors/slack.js";
-import { countryToFlag, typeToEmoji, toKebabCase } from "./hygieneHelpers.js";
-
-// Human-readable type labels for name generation
-const TYPE_LABELS = {
-  metro: "Metro",
-  monorail: "Monorail",
-  tram: "Tram",
-  "light-rail": "Light Rail",
-  suburban: "Suburban",
-  "people-mover": "People Mover",
-};
+import { describeOpening } from "./projectOpenings.js";
+import { cityDate, planMetadataBackfill } from "./projectMetadata.js";
+import { countryToFlag, typeToEmoji } from "./hygieneHelpers.js";
 
 // ---- Main entry point ----
 
@@ -46,10 +38,13 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
   const existing = await db
     .collection("entities")
     .find({ list: "projects" })
-    .project({ key: 1, name: 1, reference: 1, prefix: 1, _id: 1 })
+    .project({ key: 1, name: 1, reference: 1, city: 1, prefix: 1, country: 1, type: 1, line: 1, start: 1, end: 1 })
     .toArray();
 
   const existingKeys = new Set(existing.map((e) => e.key));
+  const existingCityDates = new Set(existing.map(e => cityDate(e.reference || e.city, e.prefix)).filter(Boolean));
+  const metadataUpdates = planMetadataBackfill(existing, active);
+  const pendingKeys = new Set();
   const existingByRef = new Map();
   for (const e of existing) {
     if (!existingByRef.has(e.reference)) existingByRef.set(e.reference, []);
@@ -62,18 +57,16 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
   const skipped = [];
 
   for (const opening of active) {
-    const entity = await buildEntity(opening, existingKeys);
-    if (!entity) {
-      // buildEntity returns null if the base key already exists — skip silently
-      skipped.push({ opening, reason: "key already exists or build failed" });
+    const details = describeOpening(opening);
+    if (!details || existingKeys.has(details.key) || pendingKeys.has(details.key)) {
+      skipped.push({ opening, reason: "key already exists or could not be built" });
       continue;
     }
-
-    // Exact key match — already exists (shouldn't reach here given buildEntity change, but safety net)
-    if (existingKeys.has(entity.key)) {
-      skipped.push({ opening, reason: "already exists (key match)" });
+    if (existingCityDates.has(cityDate(opening.city, opening.date))) {
+      skipped.push({ opening, reason: "existing city/date needs no insert or needs review" });
       continue;
     }
+    const entity = await buildEntity(opening, details);
 
     // Fuzzy match against undated entries — update their prefix instead of inserting
     const fuzzyMatch = findFuzzyMatch(entity, existingByRef);
@@ -97,6 +90,7 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
     }
 
     toInsert.push(entity);
+    pendingKeys.add(entity.key);
   }
 
   console.log(
@@ -109,6 +103,9 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
     return {
       dryRun: true,
       wouldInsert: toInsert,
+      wouldFillMetadata: metadataUpdates.map(({ updateOne }) => ({
+        key: updateOne.filter.key, ...updateOne.update.$set,
+      })),
       wouldUpdate: toUpdate.map((u) => ({
         key: u.existing.key,
         name: u.existing.name,
@@ -123,6 +120,17 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
   // Insert new entities
   const inserted = [];
   const failed = [];
+  let filledMetadata = 0;
+  if (metadataUpdates.length) {
+    try {
+      const result = await db.collection("entities").bulkWrite(metadataUpdates, { ordered: false });
+      filledMetadata = result.modifiedCount;
+    } catch (err) {
+      filledMetadata = err.result?.modifiedCount ?? 0;
+      console.error("[projects] metadata update failed:", err.message);
+      failed.push({ step: "metadata", error: err.message });
+    }
+  }
 
   for (const entity of toInsert) {
     try {
@@ -175,6 +183,7 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
     active: active.length,
     inserted: inserted.length,
     updated: updated.length,
+    filledMetadata,
     possibleDuplicates: possibleDuplicates.length,
     skipped: skipped.length,
     failed: failed.length,
@@ -270,69 +279,8 @@ function tokenize(name) {
     .filter((w) => w.length > 2 && !STOP.has(w));
 }
 
-// UrbanRail now writes route identifiers in square brackets, e.g. "[12]",
-// "[9·12·16]", and "[U80/81]". Normalize them before a display name or key
-// is generated, so a presentation change upstream cannot create duplicates.
-function normalizeLineName(raw) {
-  const lineName = raw?.trim();
-  if (!lineName) return null;
-
-  const match = lineName.match(/^\[([^\]]+)\]$/);
-  if (!match) return lineName;
-
-  const identifier = match[1].trim();
-  if (/^\d+$/.test(identifier)) return `Line ${identifier}`;
-
-  const lines = identifier.split(/[·,;/&]+/).map((part) => part.trim()).filter(Boolean);
-  if (lines.length > 1 && lines.every((line) => /^\d+$/.test(line))) {
-    return `Lines ${lines.slice(0, -1).join(", ")} & ${lines.at(-1)}`;
-  }
-
-  return identifier;
-}
-
-// ---- Build a full entity document from a parsed opening ----
-// Returns null if the base key already exists in existingKeys — this means
-// the entry was already handled (inserted, or exists from a previous run/manual
-// entry). The -N suffix loop is only for genuine same-name collisions within
-// a single run (e.g. two different Delhi Metro extensions with the same name).
-
-async function buildEntity(opening, existingKeys) {
-  if (!opening.city || !opening.date) return null;
-
-  const type = normalizeType(opening.type);
-  const country = opening.country?.toUpperCase() ?? null;
-  const lineName = normalizeLineName(opening.lineName);
-
-  let name;
-  if (opening.isNewSystem) {
-    name = TYPE_LABELS[type] ?? "Metro";
-  } else if (opening.isNewLine) {
-    name = lineName ?? TYPE_LABELS[type] ?? "New Line";
-  } else {
-    const dest = opening.toStation ?? opening.fromStation ?? null;
-    if (dest) {
-      name = lineName ? `${lineName} to ${dest}` : `to ${dest}`;
-    } else {
-      name = lineName ?? TYPE_LABELS[type] ?? "Extension";
-    }
-  }
-
-  const baseKey = toKebabCase(`${opening.city} ${name}`);
-  if (!baseKey) return null;
-
-  // If the base key already exists, this entry has already been handled —
-  // return null so the caller skips it rather than creating a -2 variant.
-  if (existingKeys.has(baseKey)) return null;
-
-  // Handle genuine within-run key collisions (e.g. two entries with same
-  // generated name in a single parse) by appending -2, -3, etc.
-  let key = baseKey;
-  let i = 2;
-  while (existingKeys.has(key)) {
-    key = `${baseKey}-${i++}`;
-    if (i > 10) return null;
-  }
+async function buildEntity(opening, details) {
+  const { key, name, type, country, metadata } = details;
 
   const badges = [];
   if (opening.isNewSystem) badges.push("✨");
@@ -347,8 +295,8 @@ async function buildEntity(opening, existingKeys) {
 
   let link = null;
   try {
-    const query = lineName
-      ? `${opening.city} ${lineName} ${type}`
+    const query = metadata.line
+      ? `${opening.city} ${metadata.line} ${type}`
       : `${opening.city} ${type}`;
     link = await findWikipediaArticle(query, country);
   } catch (err) {
@@ -361,6 +309,7 @@ async function buildEntity(opening, existingKeys) {
     list: "projects",
     reference: opening.city,
     prefix: opening.date,
+    ...metadata,
     type,
     country,
     icons,
@@ -369,20 +318,7 @@ async function buildEntity(opening, existingKeys) {
     been: false,
     dateAdded: new Date().toISOString().slice(0, 10),
     source: "agent",
+    pinPending: true,
     updatedAt: new Date(),
   };
-}
-
-// ---- Normalize type to our controlled vocabulary ----
-
-function normalizeType(raw) {
-  if (!raw) return "metro";
-  const s = raw.toLowerCase();
-  if (s.includes("monorail")) return "monorail";
-  if (s.includes("light-rail") || s.includes("light rail") || s.includes("lrt")) return "light-rail";
-  if (s.includes("tram") || s.includes("streetcar")) return "tram";
-  if (s.includes("suburban") || s.includes("commuter") || s.includes("s-bahn") || s.includes("rer")) return "suburban";
-  if (s.includes("people") || s.includes("automated") || s.includes("apm")) return "people-mover";
-  if (s.includes("cable")) return "people-mover";
-  return "metro";
 }
