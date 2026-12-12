@@ -9,7 +9,7 @@ import { findWikipediaArticle } from "../connectors/wikipedia.js";
 import { writeRunRecord } from "./runRecords.js";
 import { postProjectOpening, postAdmin } from "../connectors/slack.js";
 import { describeOpening } from "./projectOpenings.js";
-import { cityDate, planMetadataBackfill } from "./projectMetadata.js";
+import { cityDate, planMetadataBackfill, projectCity } from "./projectMetadata.js";
 import { countryToFlag, typeToEmoji } from "./hygieneHelpers.js";
 
 // ---- Main entry point ----
@@ -47,8 +47,10 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
   const pendingKeys = new Set();
   const existingByRef = new Map();
   for (const e of existing) {
-    if (!existingByRef.has(e.reference)) existingByRef.set(e.reference, []);
-    existingByRef.get(e.reference).push(e);
+    const city = projectCity(e.reference || e.city);
+    if (!city) continue;
+    if (!existingByRef.has(city)) existingByRef.set(city, []);
+    existingByRef.get(city).push(e);
   }
 
   const toInsert = [];
@@ -220,7 +222,7 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
 // ---- Fuzzy duplicate detection (undated entries only) ----
 
 function findFuzzyMatch(entity, existingByRef) {
-  const candidates = existingByRef.get(entity.reference) ?? [];
+  const candidates = existingByRef.get(projectCity(entity.reference)) ?? [];
   const undated = candidates.filter(
     (c) => !c.prefix || c.prefix === "20??" || /^20\d{2}$/.test(c.prefix)
   );
@@ -244,7 +246,7 @@ function findFuzzyMatch(entity, existingByRef) {
 // ---- Possible duplicate detection (dated entries) ----
 
 function findPossibleDuplicate(entity, existingByRef) {
-  const candidates = existingByRef.get(entity.reference) ?? [];
+  const candidates = existingByRef.get(projectCity(entity.reference)) ?? [];
   const dated = candidates.filter(
     (c) => c.prefix && c.prefix !== "20??" && !/^20\d{2}$/.test(c.prefix)
   );

@@ -4,7 +4,14 @@ import { stationName, lineName, lineNames } from "../connectors/gtfs.js";
 const fields = ["line", "start", "end"];
 const identity = (key, date) => JSON.stringify([key, date]);
 const missing = value => value == null || (typeof value === "string" && !value.trim());
-export const cityDate = (city, date) => city && date ? identity(stationName(city), date) : null;
+const SAN_SEBASTIAN_NAMES = new Set(["donostia", "san sebastian", "donostia san sebastian", "san sebastian donostia"]);
+
+export function projectCity(city) {
+  const name = stationName(city);
+  return SAN_SEBASTIAN_NAMES.has(name) ? "san sebastian" : name;
+}
+
+export const cityDate = (city, date) => city && date ? identity(projectCity(city), date) : null;
 
 function namedSegment(project, candidate) {
   const name = stationName(project.name);

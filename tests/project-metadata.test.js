@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeOpening } from "../agents/projectOpenings.js";
-import { planMetadataBackfill } from "../agents/projectMetadata.js";
+import { cityDate, planMetadataBackfill } from "../agents/projectMetadata.js";
 
 const opening = {
   city: "Zagreb", country: "HR", type: "tram", date: "2026-12-10",
@@ -11,6 +11,20 @@ const project = {
   _id: "existing", key: "zagreb-line-8-to-hrelic", prefix: "2026-12-10",
   country: "HR", type: "tram", end: "Hrelic",
 };
+
+test("Donostia and San Sebastián share the importer's city/date key", () => {
+  const prefix = "2026-11-21";
+  const edited = { key: "donostiasan-sebastian-topo-to-amara", name: "Lugariz to Amara",
+    reference: "San Sebastián", prefix, country: "ES", type: "suburban" };
+  const source = { city: "Donostia/San Sebastián", date: prefix, country: "ES", type: "metro",
+    lineName: "T1", fromStation: "Lugaritz", toStation: "Amara" };
+  const existingCityDates = new Set([cityDate(edited.reference, edited.prefix)]);
+  assert.ok(existingCityDates.has(cityDate(source.city, source.date)));
+  assert.ok(existingCityDates.has(cityDate("San Sebastian–Donostia", prefix)));
+  assert.ok(!existingCityDates.has(cityDate("Bilbao", prefix)));
+  assert.deepEqual(planMetadataBackfill([edited], [source]), [],
+    "the alias prevents another insert without treating different modes as interchangeable");
+});
 
 test("the importer retains the line and endpoints using the existing project fields", () => {
   const { key, metadata } = describeOpening(opening);
