@@ -5,7 +5,7 @@ import { assertLocationFields, pointLatLon } from "./location.js";
 import { MongoClient } from "mongodb";
 import OpenAI from "openai";
 import { makeKeyFromPageTags, simplify } from "./utils.js";
-import { buildTripEntityFilter } from "./trips.js";
+import { buildTripEntityFilter, findTripForVisitDate } from "./trips.js";
 
 let client;
 let db;
@@ -429,19 +429,69 @@ export async function createEntity(list, payload) {
   return { doc };
 }
 
-export async function updateEntity(list, key, patch) {
+export async function updateEntity(list, key, patch, { tagTripFromVisitDate = false } = {}) {
   assertLocationFields(patch);
   const db  = await connectToMongo();
   const now = new Date();
+  const update = { $set: { ...patch, updatedAt: now } };
+  if (tagTripFromVisitDate && patch.dateVisited) {
+    return updateWithVisitTrip(db, list, key, update, { requireImage: true });
+  }
   const result = await db.collection("entities").findOneAndUpdate(
     { list, key },
-    { $set: { ...patch, updatedAt: now } },
+    update,
     { returnDocument: "after" }
   );
   return result?.value ?? result ?? null;
 }
 
-export async function appendEntityImages(list, key, filenames = []) {
+function tripKeys(value) {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" ? value.trim().split(/\s+/).filter(Boolean) : [];
+}
+
+async function updateWithVisitTrip(db, list, key, update, { requireImage = false } = {}) {
+  const entities = db.collection("entities");
+  const unchanged = value => value === undefined ? { $exists: false } : { $eq: value };
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const entity = await entities.findOne({ list, key }, {
+      projection: { dateVisited: 1, trips: 1, trip: 1, ...(requireImage ? { images: { $slice: 1 } } : {}) },
+    });
+    if (!entity) return null;
+
+    const filter = { list, key, _id: entity._id };
+    const changes = { ...update, $set: { ...update.$set } };
+    const writesDate = Object.hasOwn(changes.$set, "dateVisited");
+    const dateVisited = writesDate ? changes.$set.dateVisited : entity.dateVisited;
+    if (!writesDate) filter.dateVisited = unchanged(entity.dateVisited);
+
+    const trip = await findTripForVisitDate(db.collection("pages"), dateVisited);
+    const hasImage = Array.isArray(entity.images) && entity.images.length > 0;
+    if (requireImage && trip) filter["images.0"] = { $exists: hasImage };
+    if (trip && (!requireImage || hasImage)) {
+      if (Object.hasOwn(changes.$set, "trips")) {
+        changes.$set.trips = [...new Set([...tripKeys(changes.$set.trips), trip])];
+      } else if (Array.isArray(entity.trips)) {
+        filter.trips = { $type: "array" };
+        changes.$addToSet = { ...update.$addToSet, trips: trip };
+      } else {
+        filter.trips = unchanged(entity.trips);
+        filter.trip = unchanged(entity.trip);
+        const existing = typeof entity.trips === "string" ? entity.trips : entity.trip;
+        changes.$set.trips = [...new Set([...tripKeys(existing), trip])];
+      }
+    }
+
+    // Retry if the stored input changed before the image and tag could be written together.
+    const result = await entities.findOneAndUpdate(filter, changes, { returnDocument: "after" });
+    const doc = result?.value ?? result ?? null;
+    if (doc) return doc;
+  }
+  throw new Error("Entity changed during trip tagging. Try again.");
+}
+
+export async function appendEntityImages(list, key, filenames = [], { deferTripTagging = false } = {}) {
   const db = await connectToMongo();
   const clean = Array.from(new Set(
     filenames
@@ -453,13 +503,14 @@ export async function appendEntityImages(list, key, filenames = []) {
     return db.collection("entities").findOne({ list, key });
   }
 
-  const now = new Date();
+  const update = {
+    $addToSet: { images: { $each: clean } },
+    $set: { updatedAt: new Date() },
+  };
+  if (!deferTripTagging) return updateWithVisitTrip(db, list, key, update);
   const result = await db.collection("entities").findOneAndUpdate(
     { list, key },
-    {
-      $addToSet: { images: { $each: clean } },
-      $set: { updatedAt: now },
-    },
+    update,
     { returnDocument: "after" }
   );
   return result?.value ?? result ?? null;

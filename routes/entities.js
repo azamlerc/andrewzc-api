@@ -237,7 +237,7 @@ entitiesRouter.put("/:list/:key", requireAdminSession, async (req, res) => {
   const patch = { ...(req.body || {}) };
   delete patch._id; delete patch.list; delete patch.key;
   try {
-    const doc = await updateEntity(list, key, patch);
+    const doc = await updateEntity(list, key, patch, { tagTripFromVisitDate: req.query.tagTripFromVisitDate === "1" });
     if (!doc) return res.status(404).json({ error: "not_found", message: "Entity not found" });
     return res.json(strip(doc));
   } catch (err) {
@@ -289,7 +289,7 @@ entitiesRouter.post("/:list/:key/images/complete", requireAdminSession, async (r
   if (clean.length === 0) return res.status(400).json({ error: "bad_request", message: "Missing filenames" });
   if (clean.some((n) => !isValidEntityImageFilename(key, n))) return res.status(400).json({ error: "bad_request", message: "Invalid filename for entity" });
   try {
-    const doc = await appendEntityImages(list, key, clean);
+    const doc = await appendEntityImages(list, key, clean, { deferTripTagging: req.body?.deferTripTagging === true });
     if (!doc) return res.status(404).json({ error: "not_found", message: "Entity not found" });
     return res.json({ ok: true, entity: strip(doc), added: clean });
   } catch (err) {

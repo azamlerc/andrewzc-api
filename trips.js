@@ -1,5 +1,25 @@
 import { cityKeyToDisplayName, simplify } from "./utils.js";
 
+function isCalendarDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+export async function findTripForVisitDate(pages, dateVisited) {
+  if (!isCalendarDate(dateVisited)) return null;
+
+  const candidates = await pages.find({
+    tags: "roadtrip", startDate: { $lte: dateVisited }, endDate: { $gte: dateVisited },
+  }, { projection: { _id: 0, key: 1, startDate: 1, endDate: 1 } }).toArray();
+  const matches = candidates.filter(({ startDate, endDate }) =>
+    isCalendarDate(startDate) && isCalendarDate(endDate)
+    && startDate <= dateVisited && dateVisited <= endDate
+  );
+  return matches.length === 1 && typeof matches[0].key === "string" && matches[0].key.trim()
+    ? matches[0].key : null;
+}
+
 function strings(value) {
   return Array.isArray(value)
     ? [...new Set(value.filter(item => typeof item === "string").map(item => item.trim()).filter(Boolean))]
