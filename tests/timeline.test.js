@@ -9,6 +9,7 @@ import { allowedBrowserOrigin, browserCorsOptions } from '../routes/origins.js';
 
 const rows=[{key:'trip:one',name:'Private trip',kind:'trip',level:'top',parentKey:null,childKeys:['destination:one'],
   observedFirst:new Date('2026-10-01'),observedLast:new Date('2026-10-14'),firstLocalDate:'2026-10-01',lastLocalDate:'2026-10-14',
+  tripPage:{key:'example-trip',internal:'must-not-leak'},
   firstPhotoId:'must-not-leak',supportingBatchKeys:['must-not-leak'],_id:'private-db-id',reason:'private evidence',reviewStatus:'draft'}];
 
 async function fixture(t,{readError=false}={}) {
@@ -50,15 +51,21 @@ test('authenticated DTOs omit internal evidence and are never cacheable or condi
   assert.equal(res.headers.get('cdn-cache-control'),'no-store');assert.equal(res.headers.get('etag'),null);
   assert.equal(res.headers.get('access-control-allow-origin'),'https://andrewzc.net');
   const data=await res.json();assert.equal(data.spans[0].childCount,1);
+  assert.equal(data.spans[0].tripPageKey,'example-trip');
+  assert.equal(data.spans[0].tripPage,undefined);
   const text=JSON.stringify(data);assert.ok(!text.includes('must-not-leak'));assert.ok(!text.includes('private-db-id'));assert.ok(!text.includes('private evidence'));
   const query=f.calls.find(c=>c.name==='spans'&&c.options);
+  assert.equal(query.options.projection['tripPage.key'],1);
   assert.equal(query.filter.recordStatus,'active');assert.equal(query.filter.generation,'generation');assert.equal(query.filter.level,'top');
   assert.ok(query.filter.$and[0].observedLast.$gte instanceof Date);
 });
 
 test('disclosure children are queried by exact validated parent after authorization',async t=>{
   const f=await fixture(t);const res=await fetch(f.url+'/timeline/spans/trip%3Aone/children',{headers:{'X-Test-Auth':'yes'}});
-  assert.equal(res.status,200);assert.equal((await res.json()).spans[0].parentKey,'trip:one');
+  assert.equal(res.status,200);
+  const [child] = (await res.json()).spans;
+  assert.equal(child.parentKey,'trip:one');
+  assert.equal(child.tripPageKey,'example-trip');
   assert.equal(f.calls.find(c=>c.name==='spans'&&c.options).filter.parentKey,'trip:one');
 });
 test('missing child parent returns a non-leaking 404, malformed keys and query objects fail',async t=>{

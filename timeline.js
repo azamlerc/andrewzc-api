@@ -6,6 +6,7 @@ export const TIMELINE_FIELDS = {
   observedFirst: 1, observedLast: 1, firstLocalDate: 1, lastLocalDate: 1,
   coreObservedFirst: 1, coreObservedLast: 1, countries: 1, coreCountries: 1,
   childKeys: 1, parentKey: 1, reviewStatus: 1, reviewScope: 1, needsReview: 1, boundaryStatus: 1,
+  'tripPage.key': 1,
 };
 
 export class TimelineInputError extends Error {}
@@ -46,11 +47,13 @@ export function parseTimelineQuery(query, scope = 'top') {
 export function timelineDTO(row) {
   // Explicit output allowlist: never return source IDs, Photos identifiers,
   // Mongo IDs, private database configuration or raw evidence diagnostics.
+  const tripPageKey = row.tripPage?.key;
   return Object.fromEntries([
     ...['key','kind','category','name','activity','role','tripType','purpose','modes','observedFirst','observedLast',
       'firstLocalDate','lastLocalDate','coreObservedFirst','coreObservedLast','countries','coreCountries',
       'parentKey','reviewStatus','reviewScope','needsReview','boundaryStatus']
       .filter(key => row[key] !== undefined).map(key => [key, row[key]]),
+    ...(typeof tripPageKey === 'string' && tripPageKey.trim() ? [['tripPageKey', tripPageKey]] : []),
     ['childCount', Array.isArray(row.childKeys) ? row.childKeys.length : 0],
   ]);
 }
