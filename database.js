@@ -6,7 +6,6 @@ import { MongoClient } from "mongodb";
 import OpenAI from "openai";
 import { makeKeyFromPageTags, simplify } from "./utils.js";
 import { buildTripEntityFilter, findTripForVisitDate } from "./trips.js";
-import { hasImageUploadPair, isValidEntityImageFilename } from "./aws.js";
 
 let client;
 let db;
@@ -391,17 +390,7 @@ function toDateAdded(value, fallback = new Date()) {
   return fallback.toISOString().slice(0, 10);
 }
 
-async function validateRequiredPhotos(list, key, images) {
-  if (!Array.isArray(images) || !images.length || images.some(name => typeof name !== "string" || !isValidEntityImageFilename(key, name))) {
-    throw Object.assign(new Error("At least one uploaded photo is required."), { status: 400 });
-  }
-  const present = await Promise.all([...new Set(images)].map(name => hasImageUploadPair(list, name)));
-  if (present.some(value => !value)) {
-    throw Object.assign(new Error("Finish uploading the photos before saving this entry."), { status: 400 });
-  }
-}
-
-export async function createEntity(list, payload, { uploadKey } = {}) {
+export async function createEntity(list, payload) {
   assertLocationFields(payload);
   const db       = await connectToMongo();
   const pages    = db.collection("pages");
@@ -412,11 +401,6 @@ export async function createEntity(list, payload, { uploadKey } = {}) {
 
   const name = String(payload.name || "").trim();
   if (!name) return { error: "missing_name" };
-
-  const requiresPhoto = page.tags?.includes("photo-required");
-  if (requiresPhoto && (typeof uploadKey !== "string" || !/^[a-z0-9][a-z0-9-]*-[a-f0-9]{12}$/.test(uploadKey))) {
-    throw Object.assign(new Error("At least one uploaded photo is required."), { status: 400 });
-  }
 
   const reference  = payload.reference != null ? String(payload.reference).trim() : null;
   let countryCode  = null;
@@ -430,40 +414,24 @@ export async function createEntity(list, payload, { uploadKey } = {}) {
   if (!baseKey) return { error: "bad_key" };
 
   // Ensure uniqueness within the list by suffixing -2, -3, ... if needed.
-  let key = requiresPhoto ? uploadKey : baseKey;
-  if (requiresPhoto) {
-    await validateRequiredPhotos(list, key, payload.images);
-    const existing = await entities.findOne({ list, key });
-    if (existing && payload.images.every(filename => existing.images?.includes(filename))) return { doc: existing };
-    const trip = await findTripForVisitDate(pages, payload.dateVisited);
-    if (trip) payload = { ...payload, trips: [...new Set([...tripKeys(payload.trips), trip])] };
-  } else {
-    let suffix = 2;
-    while (await entities.findOne({ list, key })) key = `${baseKey}-${suffix++}`;
+  let key = baseKey;
+  let i   = 2;
+  while (true) {
+    if (!await entities.findOne({ list, key })) break;
+    key = `${baseKey}-${i++}`;
   }
 
   const now = new Date();
   const dateAdded = toDateAdded(payload.dateAdded ?? payload.createdAt, now);
   const { createdAt: _createdAt, ...rest } = payload;
   const doc = { ...rest, list, key, dateAdded, updatedAt: now };
-  try {
-    await entities.insertOne(doc);
-  } catch (error) {
-    if (!requiresPhoto || error?.code !== 11000) throw error;
-    const existing = await entities.findOne({ list, key });
-    if (!existing || !payload.images.every(filename => existing.images?.includes(filename))) throw error;
-    return { doc: existing };
-  }
+  await entities.insertOne(doc);
   return { doc };
 }
 
 export async function updateEntity(list, key, patch, { tagTripFromVisitDate = false } = {}) {
   assertLocationFields(patch);
   const db  = await connectToMongo();
-  if (Object.hasOwn(patch, "images")) {
-    const page = await db.collection("pages").findOne({ key: list }, { projection: { tags: 1 } });
-    if (page?.tags?.includes("photo-required")) await validateRequiredPhotos(list, key, patch.images);
-  }
   const now = new Date();
   const update = { $set: { ...patch, updatedAt: now } };
   if (tagTripFromVisitDate && patch.dateVisited) {

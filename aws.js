@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 const AWS_REGION = process.env.AWS_REGION || "us-east-1";
@@ -91,18 +91,6 @@ export async function presignImageUploadPair(list, filename) {
     originalUploadUrl,
     thumbUploadUrl,
   };
-}
-
-export async function hasImageUploadPair(list, filename) {
-  if (!imageUploadsConfigured()) throw new Error("S3 upload not configured");
-  const keys = Object.values(imageObjectKeys(list, filename));
-  try {
-    const objects = await Promise.all(keys.map(Key => s3.send(new HeadObjectCommand({ Bucket: S3_BUCKET, Key }))));
-    return objects.every(object => object.ContentType === "image/jpeg" && object.ContentLength > 0);
-  } catch (error) {
-    if (error?.$metadata?.httpStatusCode === 404) return false;
-    throw error;
-  }
 }
 
 // Read one entity image back out of the bucket as bytes.

@@ -3,10 +3,8 @@
 // Mounted at /entities in server.js.
 
 import express from "express";
-import { randomBytes } from "node:crypto";
-import { simplify } from "../utils.js";
 import {
-  getPage, getEntity, createEntity, updateEntity, enrichEntity, appendEntityImages, deleteEntity,
+  getEntity, createEntity, updateEntity, enrichEntity, appendEntityImages, deleteEntity,
   getBingoEntities,
   getEntitiesNearPoint, getEntitiesNearEntity, getRecentEntities,
   searchByName, queryByProps,
@@ -216,10 +214,10 @@ entitiesRouter.get("/:list/:key", async (req, res) => {
 
 entitiesRouter.post("/:list", requireAdminSession, async (req, res) => {
   const { list } = req.params;
-  const { uploadKey, ...payload } = req.body || {};
+  const payload  = { ...(req.body || {}) };
   delete payload._id; delete payload.list; delete payload.key;
   try {
-    const result = await createEntity(list, payload, { uploadKey });
+    const result = await createEntity(list, payload);
     if (result.error === "page_not_found") return res.status(404).json({ error: "page_not_found", message: `No page found for key='${list}'` });
     if (result.error === "missing_name")   return res.status(400).json({ error: "bad_request",    message: "Missing name" });
     if (result.error === "bad_key")        return res.status(400).json({ error: "bad_request",    message: "Could not derive key" });
@@ -264,28 +262,6 @@ entitiesRouter.post("/:list/:key/enrich", requireAdminSession, async (req, res) 
 });
 
 // ---- Images ----
-
-entitiesRouter.post("/:list/images/presign", requireAdminSession, async (req, res) => {
-  if (!requireS3(res)) return;
-  const { list } = req.params;
-  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
-  const count = req.body?.count;
-  if (!name || !Number.isInteger(count) || count < 1 || count > 20) {
-    return res.status(400).json({ error: "bad_request", message: "Enter a name and select 1–20 photos." });
-  }
-  try {
-    const page = await getPage(list);
-    if (!page?.tags?.includes("photo-required")) return res.status(404).json({ error: "not_found" });
-    const slug = simplify(name).replace(/[^a-z0-9-]+/g, "-").slice(0, 100).replace(/^-+|-+$/g, "") || "photo";
-    const key = `${slug}-${randomBytes(6).toString("hex")}`;
-    const uploads = await Promise.all(Array.from({ length: count }, (_, i) =>
-      presignImageUploadPair(list, imageFilenameForEntity({ key }, i + 1))));
-    return res.json({ key, uploads });
-  } catch (error) {
-    console.error("POST /entities/:list/images/presign failed:", error);
-    return res.status(500).json({ error: "internal_error", message: cleanError(error) });
-  }
-});
 
 entitiesRouter.post("/:list/:key/images/presign", requireAdminSession, async (req, res) => {
   if (!requireS3(res)) return;
