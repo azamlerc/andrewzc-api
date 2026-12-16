@@ -1,5 +1,6 @@
 import { connectToMongo } from "../database.js";
 import { pointLatLon } from "../location.js";
+import { ENTITY_MODIFIED_FIELDS } from "../entity-dates.js";
 import { downloadGtfs, findGtfsTerminal, gtfsLocation, lineName, lineNames, readGtfs, stationName } from "../connectors/gtfs.js";
 
 // Fixed operator feeds. Historical snapshots in route.source.export can expire.
@@ -119,7 +120,7 @@ export async function runProjectPins({ dryRun = true, pendingOnly = false, today
       filter: { _id: project._id, list: "projects", location: null, key: project.key,
         prefix: project.prefix, country: project.country, type: project.type, line: project.line,
         start: project.start ?? null, end: project.end, city: project.city ?? null, reference: project.reference ?? null },
-      update: { $set: { location, locationSource, updatedAt: new Date() }, $unset: { pinPending: "" } },
+      update: { $set: { location, locationSource }, $unset: { pinPending: "" }, $currentDate: ENTITY_MODIFIED_FIELDS },
       upsert: false,
     },
   })), { ordered: false }) : null;

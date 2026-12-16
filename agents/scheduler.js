@@ -4,6 +4,7 @@
 
 import cron from "node-cron";
 import { connectToMongo } from "../database.js";
+import { ENTITY_MODIFIED_FIELDS } from "../entity-dates.js";
 import { runBatch, buildDailyDigest } from "./hygiene.js";
 import { run as runProjects } from "./projects.js";
 import { runProjectPins } from "./projectPins.js";
@@ -112,7 +113,7 @@ function startChangeStream(db) {
         if (patch.country !== undefined)   { $set.country   = patch.country;   $unset.countries = ""; }
         if (patch.countries !== undefined) { $set.countries = patch.countries; $unset.country   = ""; }
 
-        const update = Object.keys($unset).length ? { $set, $unset } : { $set };
+        const update = { $set, $unset, $currentDate: ENTITY_MODIFIED_FIELDS };
         await db.collection("entities").updateOne({ _id: doc._id }, update);
       } catch (err) {
         console.error("[scheduler] change stream country update error:", err.message);

@@ -4,6 +4,7 @@
 // inserts new ones, and posts to Slack.
 
 import { connectToMongo } from "../database.js";
+import { ENTITY_MODIFIED_FIELDS, entityCreationDates } from "../entity-dates.js";
 import { fetchOpenings, updateLastInsertedDate } from "../connectors/urbanrail.js";
 import { findWikipediaArticle } from "../connectors/wikipedia.js";
 import { writeRunRecord } from "./runRecords.js";
@@ -125,7 +126,10 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
   let filledMetadata = 0;
   if (metadataUpdates.length) {
     try {
-      const result = await db.collection("entities").bulkWrite(metadataUpdates, { ordered: false });
+      const datedUpdates = metadataUpdates.map(({ updateOne }) => ({
+        updateOne: { ...updateOne, update: { ...updateOne.update, $currentDate: ENTITY_MODIFIED_FIELDS } },
+      }));
+      const result = await db.collection("entities").bulkWrite(datedUpdates, { ordered: false });
       filledMetadata = result.modifiedCount;
     } catch (err) {
       filledMetadata = err.result?.modifiedCount ?? 0;
@@ -136,7 +140,7 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
 
   for (const entity of toInsert) {
     try {
-      await db.collection("entities").insertOne(entity);
+      await db.collection("entities").insertOne({ ...entity, ...entityCreationDates() });
       inserted.push(entity);
       existingKeys.add(entity.key);
     } catch (err) {
@@ -151,7 +155,7 @@ export async function run(trigger = "cron-daily", { dryRun = false } = {}) {
     try {
       await db.collection("entities").updateOne(
         { _id: existing._id },
-        { $set: { prefix: newPrefix, updatedAt: new Date() } }
+        { $set: { prefix: newPrefix }, $currentDate: ENTITY_MODIFIED_FIELDS }
       );
       updated.push({ key: existing.key, prefix: newPrefix });
       console.log(`[projects] updated prefix on ${existing.key}: ${existing.prefix} → ${newPrefix}`);

@@ -5,6 +5,7 @@ import { assertLocationFields } from "../location.js";
 // Pure evaluation is separate from application — nothing is written here.
 
 import { getPage } from "./pageCache.js";
+import { ENTITY_MODIFIED_FIELDS } from "../entity-dates.js";
 
 // ---- Types (JSDoc for clarity) ----
 //
@@ -109,7 +110,6 @@ export async function applyFixes(db, entityId, fixes) {
   if (!fixes.length) return false;
   const patch = Object.assign({}, ...fixes.map((f) => f.patch));
   assertLocationFields(patch);
-  patch.updatedAt = new Date();
-  await db.collection("entities").updateOne({ _id: entityId }, { $set: patch });
+  await db.collection("entities").updateOne({ _id: entityId }, { $set: patch, $currentDate: ENTITY_MODIFIED_FIELDS });
   return true;
 }

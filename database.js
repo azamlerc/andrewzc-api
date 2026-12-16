@@ -6,6 +6,7 @@ import { MongoClient } from "mongodb";
 import OpenAI from "openai";
 import { makeKeyFromPageTags, simplify } from "./utils.js";
 import { buildTripEntityFilter, findTripForVisitDate } from "./trips.js";
+import { ENTITY_MODIFIED_FIELDS, entityCreationDates } from "./entity-dates.js";
 
 let client;
 let db;
@@ -424,7 +425,7 @@ export async function createEntity(list, payload) {
   const now = new Date();
   const dateAdded = toDateAdded(payload.dateAdded ?? payload.createdAt, now);
   const { createdAt: _createdAt, ...rest } = payload;
-  const doc = { ...rest, list, key, dateAdded, updatedAt: now };
+  const doc = { ...rest, list, key, dateAdded, ...entityCreationDates(now) };
   await entities.insertOne(doc);
   return { doc };
 }
@@ -432,9 +433,11 @@ export async function createEntity(list, payload) {
 export async function updateEntity(list, key, patch, { tagTripFromVisitDate = false } = {}) {
   assertLocationFields(patch);
   const db  = await connectToMongo();
-  const now = new Date();
-  const update = { $set: { ...patch, updatedAt: now } };
-  if (tagTripFromVisitDate && patch.dateVisited) {
+  const fields = Object.fromEntries(Object.entries(patch).filter(([field]) =>
+    !/^(dateCreated|dateModified|updatedAt)(\.|$)/.test(field)
+  ));
+  const update = { $set: fields, $currentDate: ENTITY_MODIFIED_FIELDS };
+  if (tagTripFromVisitDate && fields.dateVisited) {
     return updateWithVisitTrip(db, list, key, update, { requireImage: true });
   }
   const result = await db.collection("entities").findOneAndUpdate(
@@ -505,7 +508,7 @@ export async function appendEntityImages(list, key, filenames = [], { deferTripT
 
   const update = {
     $addToSet: { images: { $each: clean } },
-    $set: { updatedAt: new Date() },
+    $currentDate: ENTITY_MODIFIED_FIELDS,
   };
   if (!deferTripTagging) return updateWithVisitTrip(db, list, key, update);
   const result = await db.collection("entities").findOneAndUpdate(
@@ -604,14 +607,13 @@ export async function enrichEntity(list, key) {
     return { doc: entity, enriched: [] };
   }
 
-  update.updatedAt = new Date();
   const result = await entities.findOneAndUpdate(
     { list, key },
-    { $set: update },
+    { $set: update, $currentDate: ENTITY_MODIFIED_FIELDS },
     { returnDocument: "after" }
   );
   const doc = result?.value ?? result;
-  return { doc, enriched: Object.keys(update).filter(k => k !== "updatedAt") };
+  return { doc, enriched: Object.keys(update) };
 }
 
 export async function deleteEntity(list, key) {
