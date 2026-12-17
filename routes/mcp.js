@@ -249,16 +249,17 @@ function buildServer() {
         list:      z.string().describe("Page key."),
         key:       z.string().describe("Entity key."),
         filenames: z.array(z.string()).min(1).describe("Filenames returned by image_upload_begin."),
+        photoDates: z.array(z.string()).optional().describe("Known capture dates of the uploaded photos as local YYYY-MM-DD dates."),
       },
     },
-    async ({ list, key, filenames }) => {
+    async ({ list, key, filenames, photoDates }) => {
       const clean = Array.from(new Set(filenames.map(n => String(n || "").trim()).filter(Boolean)));
       if (clean.length === 0) return fail("No filenames given.");
 
       const bad = clean.filter(n => !isValidEntityImageFilename(key, n));
       if (bad.length) return fail(`These do not match the "${key}" naming pattern: ${bad.join(", ")}. Only filenames from image_upload_begin are accepted.`);
 
-      const doc = await appendEntityImages(list, key, clean);
+      const doc = await appendEntityImages(list, key, clean, { photoDates });
       if (!doc) return fail(`No entity "${key}" on the ${list} list.`);
 
       const all = Array.isArray(doc.images) ? doc.images : [];

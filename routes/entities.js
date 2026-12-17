@@ -289,7 +289,9 @@ entitiesRouter.post("/:list/:key/images/complete", requireAdminSession, async (r
   if (clean.length === 0) return res.status(400).json({ error: "bad_request", message: "Missing filenames" });
   if (clean.some((n) => !isValidEntityImageFilename(key, n))) return res.status(400).json({ error: "bad_request", message: "Invalid filename for entity" });
   try {
-    const doc = await appendEntityImages(list, key, clean, { deferTripTagging: req.body?.deferTripTagging === true });
+    const doc = await appendEntityImages(list, key, clean, {
+      deferTripTagging: req.body?.deferTripTagging === true, photoDates: req.body?.photoDates,
+    });
     if (!doc) return res.status(404).json({ error: "not_found", message: "Entity not found" });
     return res.json({ ok: true, entity: strip(doc), added: clean });
   } catch (err) {

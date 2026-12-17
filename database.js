@@ -5,7 +5,7 @@ import { assertLocationFields, pointLatLon } from "./location.js";
 import { MongoClient } from "mongodb";
 import OpenAI from "openai";
 import { makeKeyFromPageTags, simplify } from "./utils.js";
-import { buildTripEntityFilter, findTripForVisitDate } from "./trips.js";
+import { buildTripEntityFilter, findTripForVisitDate, isCalendarDate } from "./trips.js";
 import { ENTITY_MODIFIED_FIELDS, entityCreationDates } from "./entity-dates.js";
 
 let client;
@@ -438,7 +438,7 @@ export async function updateEntity(list, key, patch, { tagTripFromVisitDate = fa
   ));
   const update = { $set: fields, $currentDate: ENTITY_MODIFIED_FIELDS };
   if (tagTripFromVisitDate && fields.dateVisited) {
-    return updateWithVisitTrip(db, list, key, update, { requireImage: true });
+    return updateWithVisit(db, list, key, update, { requireImage: true });
   }
   const result = await db.collection("entities").findOneAndUpdate(
     { list, key },
@@ -453,23 +453,33 @@ function tripKeys(value) {
   return typeof value === "string" ? value.trim().split(/\s+/).filter(Boolean) : [];
 }
 
-async function updateWithVisitTrip(db, list, key, update, { requireImage = false } = {}) {
+async function updateWithVisit(db, list, key, update, {
+  requireImage = false, photoDates = [], deferTripTagging = false,
+} = {}) {
   const entities = db.collection("entities");
   const unchanged = value => value === undefined ? { $exists: false } : { $eq: value };
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const entity = await entities.findOne({ list, key }, {
-      projection: { dateVisited: 1, trips: 1, trip: 1, ...(requireImage ? { images: { $slice: 1 } } : {}) },
+      projection: { dateVisited: 1, dateLastVisited: 1, trips: 1, trip: 1, ...(requireImage ? { images: { $slice: 1 } } : {}) },
     });
     if (!entity) return null;
 
     const filter = { list, key, _id: entity._id };
     const changes = { ...update, $set: { ...update.$set } };
     const writesDate = Object.hasOwn(changes.$set, "dateVisited");
-    const dateVisited = writesDate ? changes.$set.dateVisited : entity.dateVisited;
     if (!writesDate) filter.dateVisited = unchanged(entity.dateVisited);
+    if (photoDates.length) {
+      filter.dateLastVisited = unchanged(entity.dateLastVisited);
+      const knownDates = [...photoDates, entity.dateVisited, entity.dateLastVisited].filter(isCalendarDate).sort();
+      const first = knownDates[0];
+      const last = knownDates.at(-1);
+      if (first !== entity.dateVisited) changes.$set.dateVisited = first;
+      if (last > first && last !== entity.dateLastVisited) changes.$set.dateLastVisited = last;
+    }
 
-    const trip = await findTripForVisitDate(db.collection("pages"), dateVisited);
+    const dateVisited = changes.$set.dateVisited ?? entity.dateVisited;
+    const trip = deferTripTagging ? null : await findTripForVisitDate(db.collection("pages"), dateVisited);
     const hasImage = Array.isArray(entity.images) && entity.images.length > 0;
     if (requireImage && trip) filter["images.0"] = { $exists: hasImage };
     if (trip && (!requireImage || hasImage)) {
@@ -494,7 +504,7 @@ async function updateWithVisitTrip(db, list, key, update, { requireImage = false
   throw new Error("Entity changed during trip tagging. Try again.");
 }
 
-export async function appendEntityImages(list, key, filenames = [], { deferTripTagging = false } = {}) {
+export async function appendEntityImages(list, key, filenames = [], { deferTripTagging = false, photoDates = [] } = {}) {
   const db = await connectToMongo();
   const clean = Array.from(new Set(
     filenames
@@ -510,7 +520,8 @@ export async function appendEntityImages(list, key, filenames = [], { deferTripT
     $addToSet: { images: { $each: clean } },
     $currentDate: ENTITY_MODIFIED_FIELDS,
   };
-  if (!deferTripTagging) return updateWithVisitTrip(db, list, key, update);
+  const dates = Array.isArray(photoDates) ? [...new Set(photoDates.filter(isCalendarDate))] : [];
+  if (!deferTripTagging || dates.length) return updateWithVisit(db, list, key, update, { photoDates: dates, deferTripTagging });
   const result = await db.collection("entities").findOneAndUpdate(
     { list, key },
     update,

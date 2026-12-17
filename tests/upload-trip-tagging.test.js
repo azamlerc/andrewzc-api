@@ -111,4 +111,28 @@ test("upload completion and deferred date saves tag exactly one trip and preserv
     const ordinaryEdit = await updateEntity("places", "bridge", { dateVisited: "2023-01-01" });
     assert.equal(ordinaryEdit.trips, undefined);
   });
+
+  await t.test("capture dates extend either end without losing a previously known visit", async () => {
+    reset({ dateVisited: "2022-12-22" });
+    const early = await appendEntityImages("places", "bridge", ["bridge1.jpg"], { photoDates: ["2022-12-21"] });
+    assert.equal(early.dateVisited, "2022-12-21");
+    assert.equal(early.dateLastVisited, "2022-12-22");
+    const late = await appendEntityImages("places", "bridge", ["bridge2.jpg"], { photoDates: ["2022-12-28", "2022-12-27"] });
+    assert.equal(late.dateVisited, "2022-12-21");
+    assert.equal(late.dateLastVisited, "2022-12-28");
+    const middle = await appendEntityImages("places", "bridge", ["bridge3.jpg"], { photoDates: ["2022-12-25", "2022-02-30"] });
+    assert.equal(middle.dateVisited, late.dateVisited);
+    assert.equal(middle.dateLastVisited, late.dateLastVisited);
+  });
+
+  await t.test("a single dated visit sets the first date and concurrent last dates are preserved", async () => {
+    reset({});
+    const options = { deferTripTagging: true, photoDates: ["2022-12-21"] };
+    const first = await appendEntityImages("places", "bridge", ["bridge1.jpg"], options);
+    assert.equal(first.dateVisited, "2022-12-21");
+    assert.equal(first.dateLastVisited, undefined);
+    beforeUpdate = () => { entity.dateLastVisited = "2022-12-30"; beforeUpdate = null; };
+    const later = await appendEntityImages("places", "bridge", ["bridge2.jpg"], { ...options, photoDates: ["2022-12-27"] });
+    assert.equal(later.dateLastVisited, "2022-12-30");
+  });
 });
